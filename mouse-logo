@@ -1,0 +1,100 @@
+#!/usr/bin/python3 -I
+"""Switch the logo light of an Alienware AW320M mouse (USB 413c:302a) off or on.
+
+Asks for the sudo password if needed.
+"""
+import argparse
+import glob
+import os
+import select
+import sys
+
+HID_ID = "HID_ID=0003:0000413C:0000302A"
+CONTROL_PAGE = bytes.fromhex("0600ff")  # report descriptor prefix of the control interface
+REPORT_LEN = 64
+# Protocol from alienfx-tools (AW610M): header + static colour mode,
+# followed by brightness, light number, R, G, B
+SET_COLOUR = bytes([0x40, 0x10, 0x0C, 0x00, 0x01])
+LOGO = 0
+MAX_BRIGHTNESS = 0x64
+COLOURS = {
+    "white": "ffffff",
+    "red": "ff0000",
+    "green": "00ff00",
+    "blue": "0000ff",
+    "yellow": "ffff00",
+    "orange": "ff8000",
+    "purple": "8000ff",
+    "gray": "080808",
+}
+
+
+def parse_colour(text):
+    try:
+        rgb = bytes.fromhex(COLOURS.get(text.lower(), text))
+    except ValueError:
+        rgb = b""
+    if len(rgb) != 3:
+        raise argparse.ArgumentTypeError(f"{text!r} is not one of {', '.join(COLOURS)}, or an RRGGBB code")
+    return rgb
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Switch the AW320M logo light off or on",
+        epilog=f"Colours for 'on': {', '.join(COLOURS)}, or an RRGGBB code (default: white). "
+               "Example: mouse-logo on blue")
+    parser.add_argument("--dry-run", action="store_true", help="show the command without sending it")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    modes.add_parser("off", help="switch the light off")
+    on = modes.add_parser("on", help="switch the light on, optionally in a given colour")
+    on.add_argument("colour", nargs="?", type=parse_colour, default="white",
+                    metavar="COLOUR", help=f"{', '.join(COLOURS)}, or an RRGGBB code (default: white)")
+    return parser.parse_args()
+
+
+def find_mouse():
+    for path in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        with open(f"{path}/device/uevent") as f:
+            if HID_ID not in f.read():
+                continue
+        with open(f"{path}/device/report_descriptor", "rb") as f:
+            if f.read().startswith(CONTROL_PAGE):
+                return "/dev/" + os.path.basename(path)
+    sys.exit("mouse-logo: no Alienware AW320M found")
+
+
+def send(dev, command):
+    try:
+        fd = os.open(dev, os.O_RDWR)
+        try:
+            # Leading 0x00 = "no report ID", required by hidraw.
+            os.write(fd, b"\x00" + command.ljust(REPORT_LEN, b"\x00"))
+            if not select.select([fd], [], [], 2)[0]:
+                sys.exit("mouse-logo: command sent, but the mouse did not reply")
+        finally:
+            os.close(fd)
+    except OSError as e:
+        sys.exit(f"mouse-logo: {e}")
+
+
+def main():
+    args = parse_args()
+    if args.mode == "on":
+        command = SET_COLOUR + bytes([MAX_BRIGHTNESS, LOGO]) + args.colour
+    else:
+        command = SET_COLOUR + bytes([0, LOGO, 0, 0, 0])
+
+    dev = find_mouse()
+    if args.dry_run:
+        print(f"Would send {command.hex(' ')} to {dev}")
+        return
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", os.path.realpath(__file__), *sys.argv[1:]])
+
+    send(dev, command)
+    print(f"Mouse logo light: {args.mode}")
+
+
+if __name__ == "__main__":
+    main()

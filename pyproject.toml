@@ -1,0 +1,16 @@
+[project]
+name = "aw320m-logo"
+version = "0.1.0"
+description = "Control the Alienware AW320M mouse logo light on Linux"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "George Karpodinis", email = "1519852+gkarpo@users.noreply.github.com" },
+]
+requires-python = ">=3.9"
+dependencies = []
+
+# mouse-logo is a standalone script run by the system Python, not a package.
+[tool.uv]
+package = false
